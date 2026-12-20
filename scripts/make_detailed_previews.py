@@ -240,31 +240,47 @@ def render_assembled_terrain_pair(terrain_dir, ground_dir):
             except Exception:
                 pass
 
+    # Normalize height 0..1 cleanly so valleys & mountain ridges have crisp elevation relief
+    h_min, h_max = float(hm16.min()), float(hm16.max())
+    h_norm = np.clip((hm16 - h_min) / max(1e-4, h_max - h_min), 0.0, 1.0)
+
+    # Biome-specific natural base palette
+    tl = tname.lower()
+    if 'arizona' in tl:
+        c_low, c_mid, c_hi = np.array([168, 128, 86]), np.array([152, 98, 68]), np.array([185, 145, 112])
+    elif 'alaska' in tl:
+        c_low, c_mid, c_hi = np.array([82, 108, 68]), np.array([124, 126, 122]), np.array([228, 234, 244])
+    else:
+        c_low, c_mid, c_hi = np.array([88, 128, 64]), np.array([116, 104, 74]), np.array([196, 200, 206])
+
+    elev_rgb = np.where(
+        h_norm[:, :, None] < 0.55,
+        c_low * (1.0 - h_norm[:, :, None] / 0.55) + c_mid * (h_norm[:, :, None] / 0.55),
+        c_mid * (1.0 - (h_norm[:, :, None] - 0.55) / 0.45) + c_hi * ((h_norm[:, :, None] - 0.55) / 0.45),
+    ).astype(np.float32)
+
     if os.path.exists(splat_p):
         sp = np.asarray(Image.open(splat_p).convert('RGBA').resize((res, res)), dtype=np.float32) / 255.0
-        # Flip splat vertically to align with north-up heightmap
         sp = np.flipud(sp)
-        wsum = np.maximum(0.001, sp.sum(axis=2, keepdims=True))
-        sp /= wsum
-        top_rgb = (
-            sp[:, :, 0:1] * layer_rgbs[0]
-            + sp[:, :, 1:2] * layer_rgbs[1]
-            + sp[:, :, 2:3] * layer_rgbs[2]
-            + sp[:, :, 3:4] * layer_rgbs[3]
-        )
+        wsum = sp.sum(axis=2, keepdims=True)
+        splat_rgb = (
+            sp[:, :, 0:1] * np.maximum(layer_rgbs[0], 65.0)
+            + sp[:, :, 1:2] * np.maximum(layer_rgbs[1], 75.0)
+            + sp[:, :, 2:3] * np.maximum(layer_rgbs[2], 95.0)
+            + sp[:, :, 3:4] * np.maximum(layer_rgbs[3], 115.0)
+        ) / np.maximum(0.01, wsum)
+        # Blend splat weights when valid (>0.15) with elevation biome colors
+        blend = np.clip(wsum, 0.0, 1.0) * 0.65
+        top_rgb = elev_rgb * (1.0 - blend) + splat_rgb * blend
     else:
-        # Height-based shading fallback
-        top_rgb = (
-            (1.0 - hm16[:, :, None]) * layer_rgbs[0]
-            + hm16[:, :, None] * layer_rgbs[2]
-        )
+        top_rgb = elev_rgb
 
-    # Hillshade lighting from heightmap gradient
-    gy, gx = np.gradient(hm16 * 30.0)
+    # Crisp north-west hillshade lighting
+    gy, gx = np.gradient(h_norm * 18.0)
     nz = np.ones_like(gx)
     nlen = np.sqrt(gx * gx + gy * gy + nz * nz)
-    sun = (-gx * 0.6 - gy * 0.5 + nz * 0.7) / np.maximum(nlen, 1e-5)
-    shade = np.clip(0.45 + 0.65 * sun, 0.25, 1.2)[:, :, None]
+    sun = np.clip((-gx * 0.55 - gy * 0.45 + nz * 0.70) / np.maximum(nlen, 1e-5), -0.4, 1.0)
+    shade = np.clip(0.68 + 0.52 * sun, 0.35, 1.35)[:, :, None]
     lit_top = np.clip(top_rgb * shade, 0, 255).astype(np.uint8)
 
     top_im = Image.fromarray(lit_top, mode='RGB').resize((360, 360), Image.Resampling.BILINEAR)
@@ -274,20 +290,20 @@ def render_assembled_terrain_pair(terrain_dir, ground_dir):
         px, _, pz = inst['pos']
         ix = int(px * 359)
         iy = int((1.0 - pz) * 359)
-        dr_top.ellipse([ix - 1, iy - 1, ix + 1, iy + 1], fill=(28, 72, 24))
+        dr_top.ellipse([ix - 1, iy - 1, ix + 1, iy + 1], fill=(22, 62, 18))
 
-    # Build 3D isometric terrain mesh render using heightmap
-    step = max(1, res // 128)
-    sub_h = hm16[::step, ::step]
+    # Build 3D perspective terrain mesh render using solid triangles (z-buffered)
+    step = max(1, res // 96)
+    sub_h = h_norm[::step, ::step]
     sub_c = lit_top[::step, ::step]
     sr, sc = sub_h.shape
     xs = np.linspace(-1.0, 1.0, sc, dtype=np.float32)
     zs = np.linspace(-1.0, 1.0, sr, dtype=np.float32)
     gx3, gz3 = np.meshgrid(xs, zs)
-    h_ratio = min(0.75, max(0.15, float(wsize[1]) / max(1.0, float(wsize[0])) * 2.0))
-    verts = np.stack([gx3.ravel(), (sub_h.ravel() - 0.3) * h_ratio, gz3.ravel()], axis=1)
+    h_ratio = min(0.75, max(0.22, float(wsize[1]) / max(1.0, float(wsize[0])) * 1.6))
+    verts = np.stack([gx3.ravel(), (sub_h.ravel() - 0.35) * h_ratio, gz3.ravel()], axis=1)
 
-    yaw, pitch = math.radians(-35), math.radians(28)
+    yaw, pitch = math.radians(-35), math.radians(26)
     Ry = np.array([[math.cos(yaw), 0, math.sin(yaw)], [0, 1, 0], [-math.sin(yaw), 0, math.cos(yaw)]], dtype=np.float32)
     Rx = np.array([[1, 0, 0], [0, math.cos(pitch), -math.sin(pitch)], [0, math.sin(pitch), math.cos(pitch)]], dtype=np.float32)
     R = Rx @ Ry
@@ -296,32 +312,43 @@ def render_assembled_terrain_pair(terrain_dir, ground_dir):
     persp = 3.2 / np.maximum(0.4, 3.2 - vc[:, 2])
     px3 = np.clip((vc[:, 0] * persp * 175 + pw * 0.5).astype(np.int32), 0, pw - 1)
     py3 = np.clip((-vc[:, 1] * persp * 175 + ph * 0.56).astype(np.int32), 0, ph - 1)
-    # Sort back-to-front by z so front ridges cleanly occlude back valleys
-    order = np.argsort(vc[:, 2])
-    cols_flat = sub_c.reshape((-1, 3))
+
     canvas3 = np.full((ph, pw, 3), (82, 128, 178), dtype=np.uint8)
-    # Sky gradient background
     for yy in range(ph):
         t = yy / ph
-        canvas3[yy, :] = (int(65 + 90 * t), int(115 + 75 * t), int(175 + 45 * t))
-    for k in order:
-        x, y = int(px3[k]), int(py3[k])
-        c = cols_flat[k]
-        canvas3[max(0, y - 1):min(ph, y + 2), max(0, x - 1):min(pw, x + 2)] = c
-    # Also draw trees in 3D view!
+        canvas3[yy, :] = (int(72 + 88 * t), int(126 + 75 * t), int(185 + 45 * t))
+
+    im3 = Image.fromarray(canvas3, mode='RGB')
+    dr3 = ImageDraw.Draw(im3)
+    cols_flat = sub_c.reshape((-1, 3))
+    # Painter's algorithm quad fill back-to-front so there are zero gaps/dots!
+    quads = []
+    for r in range(sr - 1):
+        for c in range(sc - 1):
+            i0 = r * sc + c
+            i1 = i0 + 1
+            i2 = i0 + sc + 1
+            i3 = i0 + sc
+            z_avg = float(vc[i0, 2] + vc[i1, 2] + vc[i2, 2] + vc[i3, 2])
+            quads.append((z_avg, i0, i1, i2, i3))
+    quads.sort(key=lambda q: q[0])
+    for _, i0, i1, i2, i3 in quads:
+        col = tuple(int(v) for v in cols_flat[i0])
+        dr3.polygon([(int(px3[i0]), int(py3[i0])), (int(px3[i1]), int(py3[i1])), (int(px3[i2]), int(py3[i2])), (int(px3[i3]), int(py3[i3]))], fill=col)
+
+    # Overlay trees onto 3D polygon terrain
     for inst in trees.get('instances', [])[:1500]:
         nx, ny, nz = inst['pos']
         hi_r = int(np.clip((1.0 - nz) * (sr - 1), 0, sr - 1))
         hi_c = int(np.clip(nx * (sc - 1), 0, sc - 1))
-        tv = np.array([nx * 2.0 - 1.0, (sub_h[hi_r, hi_c] - 0.3) * h_ratio + 0.025, (1.0 - nz) * 2.0 - 1.0], dtype=np.float32)
+        tv = np.array([nx * 2.0 - 1.0, (sub_h[hi_r, hi_c] - 0.35) * h_ratio + 0.025, (1.0 - nz) * 2.0 - 1.0], dtype=np.float32)
         tvc = tv @ R.T
         tp = 3.2 / max(0.4, 3.2 - tvc[2])
         tx = int(tvc[0] * tp * 175 + pw * 0.5)
         ty = int(-tvc[1] * tp * 175 + ph * 0.56)
         if 2 <= tx < pw - 2 and 3 <= ty < ph - 2:
-            canvas3[ty - 2:ty + 1, tx - 1:tx + 2] = (30, 82, 28)
+            dr3.polygon([(tx, ty - 4), (tx - 2, ty + 1), (tx + 2, ty + 1)], fill=(24, 72, 20))
 
-    im3 = Image.fromarray(canvas3, mode='RGB')
     card = Image.new('RGB', (800, 410), (24, 28, 38))
     card.paste(top_im, (10, 40))
     card.paste(im3, (375, 40))
