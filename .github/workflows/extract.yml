@@ -1,0 +1,96 @@
+name: Extract & Organize Deer Assets for Godot
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Source release tag containing deer.zip'
+        required: false
+        default: 'v0-source'
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout scripts
+        uses: actions/checkout@v4
+
+      - name: Free disk space for big extraction
+        run: |
+          sudo rm -rf /opt/ghc /usr/local/lib/android || true
+          df -h
+
+      - name: Setup Python & Extraction Tools (All on GitHub!)
+        run: |
+          python3 -m pip install --upgrade pip
+          pip install "UnityPy==1.25.4" pillow numpy trimesh scipy lxml
+          # Download Il2CppDumper (.NET 6/7 Linux x64) + ensure dotnet 6/7 runtime
+          mkdir -p tools/il2cppdumper
+          curl -fsSL "https://github.com/Perfare/Il2CppDumper/releases/download/v6.7.46/Il2CppDumper-net6-v6.7.46.zip" -o /tmp/il2cpp.zip
+          unzip -q /tmp/il2cpp.zip -d tools/il2cppdumper
+          python3 -c '
+          import json, os
+          p = "tools/il2cppdumper/config.json"
+          cfg = json.load(open(p)) if os.path.exists(p) else {}
+          cfg["RequireAnyKey"] = False
+          json.dump(cfg, open(p, "w"), indent=2)
+          '
+
+      - name: Download source bundles from Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.inputs.release_tag || 'v0-source' }}
+        run: |
+          mkdir -p source_input
+          gh release download "$TAG" -D source_input
+          for prefix in deer.zip batch_a.zip batch_b.zip; do
+            if ls "source_input/${prefix}.part_"* 1>/dev/null 2>&1; then
+              echo "Concatenating ${prefix} parts..."
+              cat "source_input/${prefix}.part_"* > "source_input/${prefix}"
+              rm -f "source_input/${prefix}.part_"*
+            fi
+          done
+          ls -lh source_input
+
+      - name: Run Cloud Asset Extraction & Godot Packaging
+        env:
+          DOTNET_ROLL_FORWARD: Major
+        run: |
+          python3 scripts/extract_deer.py --input source_input --out extracted_packs --dumper tools/il2cppdumper
+
+      - name: Pack Separate Godot-Ready Folders into ZIPs
+        run: |
+          mkdir -p release_zips
+          cd extracted_packs
+          for dir in */; do
+            name="${dir%/}"
+            echo "Zipping $name ..."
+            zip -r -q "../release_zips/${name}.zip" "$name"
+          done
+          cd ..
+          ls -lh release_zips/
+          cp -r extracted_packs/_PREVIEWS ./previews_out || true
+
+      - name: Upload Previews to Repo (small PNGs for instant viewing)
+        run: |
+          mkdir -p docs/previews
+          cp -f extracted_packs/_PREVIEWS/*.png docs/previews/ || true
+          cp -f extracted_packs/INVENTORY.md ./INVENTORY.md || true
+          cp -f extracted_packs/05_Scope_And_Binoculars_System/GODOT_SCOPE_BINOCULARS_GUIDE.md ./GODOT_SCOPE_BINOCULARS_GUIDE.md || true
+          git config user.name "DeerAssetsBot"
+          git config user.email "bot@users.noreply.github.com"
+          git add docs/previews INVENTORY.md GODOT_SCOPE_BINOCULARS_GUIDE.md || true
+          git commit -m "Add extracted inventory, Godot scope guide, and preview sheets" || true
+          git push || true
+
+      - name: Publish Organized Asset Packs to GitHub Release (v1-godot-packs)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete v1-godot-packs --yes || true
+          gh release create v1-godot-packs release_zips/*.zip extracted_packs/_PREVIEWS/*.png \
+            --title "Godot-Ready Extracted Packs (Map, Trees, Skybox, Weather, Controls, Scopes)" \
+            --notes-file INVENTORY.md
