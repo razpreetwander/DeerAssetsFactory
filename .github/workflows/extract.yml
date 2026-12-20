@@ -4,9 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Source release tag containing deer.zip'
+        description: 'Source release tag'
         required: false
         default: 'v0-source'
+      batch_pattern:
+        description: 'Asset pattern to download (e.g. batch_a* or *)'
+        required: false
+        default: '*'
 
 permissions:
   contents: write
@@ -43,9 +47,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.inputs.release_tag || 'v0-source' }}
+          PAT: ${{ github.event.inputs.batch_pattern || '*' }}
         run: |
           mkdir -p source_input
-          gh release download "$TAG" -D source_input
+          gh release download "$TAG" -D source_input --pattern "$PAT"
           for prefix in deer.zip batch_a.zip batch_b.zip; do
             if ls "source_input/${prefix}.part_"* 1>/dev/null 2>&1; then
               echo "Concatenating ${prefix} parts..."
