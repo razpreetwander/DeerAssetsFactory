@@ -31,17 +31,6 @@ jobs:
         run: |
           python3 -m pip install --upgrade pip
           pip install "UnityPy==1.25.4" pillow numpy trimesh scipy lxml
-          # Download Il2CppDumper (.NET 6/7 Linux x64) + ensure dotnet 6/7 runtime
-          mkdir -p tools/il2cppdumper
-          curl -fsSL "https://github.com/Perfare/Il2CppDumper/releases/download/v6.7.46/Il2CppDumper-net6-v6.7.46.zip" -o /tmp/il2cpp.zip
-          unzip -q /tmp/il2cpp.zip -d tools/il2cppdumper
-          python3 -c '
-          import json, os
-          p = "tools/il2cppdumper/config.json"
-          cfg = json.load(open(p)) if os.path.exists(p) else {}
-          cfg["RequireAnyKey"] = False
-          json.dump(cfg, open(p, "w"), indent=2)
-          '
 
       - name: Download source bundles from Release
         env:
@@ -61,10 +50,8 @@ jobs:
           ls -lh source_input
 
       - name: Run Cloud Asset Extraction & Godot Packaging
-        env:
-          DOTNET_ROLL_FORWARD: Major
         run: |
-          python3 scripts/extract_deer.py --input source_input --out extracted_packs --dumper tools/il2cppdumper
+          python3 scripts/extract_deer.py --input source_input --out extracted_packs
 
       - name: Pack Separate Godot-Ready Folders into ZIPs
         run: |

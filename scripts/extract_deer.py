@@ -7,6 +7,7 @@ and bonus Weapons/Animals/Buildings/Vehicles from Unity 6.3 split APKs/bundles.
 """
 
 import argparse
+import gc
 import io
 import json
 import math
@@ -337,21 +338,21 @@ def cubemap_to_equirectangular(faces, out_w=2048, out_h=1024):
         (az >= ax) & (az >= ay) & (dz > 0),  # +Z
         (az >= ax) & (az >= ay) & (dz <= 0), # -Z
     ]
-    # Standard Unity cubemap UV mapping
-    coords = [
-        (-dz / ax, -dy / ax),  # +X
-        (dz / ax, -dy / ax),   # -X
-        (dx / ay, dz / ay),    # +Y
-        (dx / ay, -dz / ay),   # -Y
-        (dx / az, -dy / az),   # +Z
-        (-dx / az, -dy / az),  # -Z
+    # Standard Unity cubemap UV mapping computed only inside each face mask (zero div-by-zero!)
+    uv_fns = [
+        lambda m: (-dz[m] / ax[m], -dy[m] / ax[m]),  # +X
+        lambda m: (dz[m] / ax[m], -dy[m] / ax[m]),   # -X
+        lambda m: (dx[m] / ay[m], dz[m] / ay[m]),    # +Y
+        lambda m: (dx[m] / ay[m], -dz[m] / ay[m]),   # -Y
+        lambda m: (dx[m] / az[m], -dy[m] / az[m]),   # +Z
+        lambda m: (-dx[m] / az[m], -dy[m] / az[m]),  # -Z
     ]
 
     for idx in range(6):
         m = masks[idx]
         if not np.any(m):
             continue
-        u, v = coords[idx][0][m], coords[idx][1][m]
+        u, v = uv_fns[idx](m)
         px = np.clip(((u + 1.0) * 0.5 * (fw - 1)).round().astype(np.int32), 0, fw - 1)
         py = np.clip(((v + 1.0) * 0.5 * (fh - 1)).round().astype(np.int32), 0, fh - 1)
         out[m] = face_arrs[idx][py, px]
@@ -426,7 +427,10 @@ def parse_obj_to_trimesh(obj_text: str, tex_img: Image.Image = None):
                 return None
             mesh = trimesh.util.concatenate(geos)
         if tex_img is not None and hasattr(mesh.visual, 'uv') and mesh.visual.uv is not None and len(mesh.visual.uv) > 0:
-            mat = trimesh.visual.material.PBRMaterial(baseColorTexture=tex_img.convert('RGBA'), alphaMode='MASK', alphaCutoff=0.45)
+            im = tex_img.convert('RGBA')
+            if max(im.size) > 1024:
+                im.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+            mat = trimesh.visual.material.PBRMaterial(baseColorTexture=im, alphaMode='MASK', alphaCutoff=0.45)
             mesh.visual = trimesh.visual.TextureVisuals(uv=mesh.visual.uv, material=mat)
         return mesh
     except Exception:
@@ -515,6 +519,9 @@ def main():
         k = obj_key(obj)
         if k in tex_cache:
             return tex_cache[k]
+        if len(tex_cache) >= 48:
+            tex_cache.clear()
+            gc.collect()
         try:
             d = obj.read()
             nm = d.m_Name or f'tex_{obj.path_id}'
@@ -523,7 +530,7 @@ def main():
                 im = im.convert('RGBA')
             tex_cache[k] = (nm, im)
             return nm, im
-        except Exception as e:
+        except Exception:
             tex_cache[k] = (f'err_{obj.path_id}', None)
             return tex_cache[k]
 
@@ -646,13 +653,13 @@ def main():
                     hmax = max(1, int(heights_2d.max()))
                     norm16 = np.clip((heights_2d.astype(np.float32) / 32766.0) * 65535.0, 0, 65535).astype(np.uint16)
                     # Flip vertically so top=north matches Unity terrain orientation
-                    Image.fromarray(np.flipud(norm16), mode='I;16').save(os.path.join(tdir, f'{nm}_heightmap_16bit.png'))
+                    Image.frombytes('I;16', (res, res), np.ascontiguousarray(np.flipud(norm16)).tobytes()).save(os.path.join(tdir, f'{nm}_heightmap_16bit.png'))
                     norm16.tofile(os.path.join(tdir, f'{nm}_heightmap.r16'))
 
                     # Export 8-bit preview for contact sheet
                     prev8 = ((heights_2d.astype(np.float32) / hmax) * 255.0).astype(np.uint8)
                     prev_p = os.path.join(tdir, f'{nm}_height_preview.png')
-                    Image.fromarray(np.flipud(prev8), mode='L').save(prev_p)
+                    Image.frombytes('L', (res, res), np.ascontiguousarray(np.flipud(prev8)).tobytes()).save(prev_p)
                     preview_buckets['terrains'].append(prev_p)
 
                     scale = getattr(hm, 'm_Scale', None)
@@ -850,17 +857,22 @@ def main():
 
     print(f'[3D] Found {len(prefab_candidates)} prefab containers to export ...', flush=True)
 
-    def collect_mesh_nodes(go_obj, mat_accum=np.eye(4), out_nodes=None, depth=0):
+    def collect_mesh_nodes(go_obj, mat_accum=np.eye(4), out_nodes=None, depth=0, visited=None, max_nodes=60):
         if out_nodes is None:
             out_nodes = []
-        if depth > 16 or go_obj is None:
+        if visited is None:
+            visited = set()
+        if depth > 12 or go_obj is None or len(out_nodes) >= max_nodes:
             return out_nodes
+        gk = obj_key(go_obj)
+        if gk in visited:
+            return out_nodes
+        visited.add(gk)
         try:
             god = go_obj.read()
             nm = god.m_Name or ''
         except Exception:
             return out_nodes
-        # Skip LOD1/LOD2/Collider children if LOD0 exists or collider-only
         if any(nm.endswith(s) for s in ('_LOD2', '_LOD3', '_LOD4')) or 'Collider' in nm:
             return out_nodes
 
@@ -918,18 +930,25 @@ def main():
             out_nodes.append((nm, mesh_ref, mats, cur_mat))
 
         for ctr in children:
+            if len(out_nodes) >= max_nodes:
+                break
             if ctr:
                 try:
                     cgo = resolve_pptr(ctr.read().m_GameObject)
-                    collect_mesh_nodes(cgo, cur_mat, out_nodes, depth + 1)
+                    collect_mesh_nodes(cgo, cur_mat, out_nodes, depth + 1, visited, max_nodes)
                 except Exception:
                     pass
         return out_nodes
 
     exported_prefabs = set()
-    for cname, root_go, src_tag in prefab_candidates:
+    tex_cache.clear()
+    gc.collect()
+    for p_idx, (cname, root_go, src_tag) in enumerate(prefab_candidates):
         pname = safe_name(os.path.splitext(os.path.basename(cname))[0])
         if pname in exported_prefabs:
+            continue
+        # Skip massive whole-biome scene containers (their terrain, trees & rocks are exported individually)
+        if pname.endswith('Biome') or pname in ('AI',):
             continue
         sub = classify_bundle_or_name(src_tag, pname, 'GameObject')
         if sub.startswith('05_'):
@@ -966,7 +985,6 @@ def main():
                 counts[f'glb:{sub}'] += 1
             except Exception:
                 pass
-            # Also write first primary OBJ + PNG texture for tools that prefer OBJ
             if obj_parts:
                 obj_dir = os.path.join(model_dir, 'obj_files')
                 ensure_dir(obj_dir)
@@ -975,6 +993,9 @@ def main():
                 if obj_parts[0][2] is not None:
                     save_png(obj_parts[0][2], os.path.join(obj_dir, f'{pname}_albedo.png'))
             exported_prefabs.add(pname)
+        if (p_idx + 1) % 25 == 0:
+            print(f'[3D] Processed {p_idx+1}/{len(prefab_candidates)} prefabs (exported={len(exported_prefabs)})', flush=True)
+            gc.collect()
 
     # Export any remaining standalone Mesh in environment / weaponmods (not covered by prefabs)
     for obj in all_objs:
