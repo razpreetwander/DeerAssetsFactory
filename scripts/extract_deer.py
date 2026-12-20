@@ -276,7 +276,7 @@ def decode_cubemap_faces(obj, env):
     w, h = d.m_Width, d.m_Height
     img_count = getattr(d, 'm_ImageCount', 1)
     fmt = d.m_TextureFormat
-    raw = d.image_data
+    raw = d.get_image_data() if hasattr(d, 'get_image_data') else getattr(d, 'image_data', b'')
     if not raw:
         return []
 
@@ -289,14 +289,15 @@ def decode_cubemap_faces(obj, env):
 
     # Each of 6 faces has equal stride in raw (includes mipmaps if mipCount > 1)
     face_stride = len(raw) // img_count
-    ver = obj.assets_file.version
-    plat = obj.assets_file.target_platform
+    ver = getattr(getattr(d, 'object_reader', None), 'version', (6000, 3, 5, 2))
+    plat = getattr(getattr(d, 'object_reader', None), 'platform', getattr(obj.assets_file, 'target_platform', 13))
+    pblob = getattr(d, 'm_PlatformBlob', None)
 
     faces = []
     for fi in range(img_count):
         f_bytes = raw[fi * face_stride : (fi + 1) * face_stride]
         try:
-            im = Texture2DConverter.parse_image_data(f_bytes, w, h, fmt, ver, plat, flip=True)
+            im = Texture2DConverter.parse_image_data(f_bytes, w, h, fmt, ver, plat, pblob, True)
             faces.append(im.convert('RGBA'))
         except Exception as e:
             print(f'[cubemap] Face {fi} decode err for {d.m_Name} (fmt={fmt}): {e}', flush=True)
