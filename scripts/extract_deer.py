@@ -504,7 +504,7 @@ def main():
         return (id(obj.assets_file), obj.path_id)
 
     def resolve_pptr(pptr):
-        if not pptr:
+        if not pptr or getattr(pptr, 'm_PathID', 0) == 0:
             return None
         try:
             return pptr.deref()
