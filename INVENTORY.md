@@ -4,35 +4,40 @@
 - **glb:02_Trees_Rocks_And_Mountains/distant_mountains**: 10
 - **glb:02_Trees_Rocks_And_Mountains/rocks**: 42
 - **glb:02_Trees_Rocks_And_Mountains/trees**: 15
-- **glb:04_Controls_And_HUD_Buttons/misc_ui_textures**: 131
 - **glb:05_Scope_And_Binoculars_System**: 9
+- **glb:06_Bonus_Weapons_3D**: 36
+- **glb:08_Bonus_Buildings_Farm_Vehicles**: 94
+- **glb:09_Bonus_Misc_Scene_Assets**: 1
 - **mesh:02_Trees_Rocks_And_Mountains/distant_mountains**: 3
+- **mesh:02_Trees_Rocks_And_Mountains/other_env**: 2
 - **mesh:02_Trees_Rocks_And_Mountains/rocks**: 40
 - **mesh:02_Trees_Rocks_And_Mountains/trees**: 17
 - **mesh:03_Skyboxes_And_Weather**: 3
 - **mesh:05_Scope_And_Binoculars_System**: 44
-- **skyboxes**: 32
-- **sprite:01_Map_Terrain_And_Ground**: 2
+- **skyboxes**: 17
 - **sprite:03_Skyboxes_And_Weather**: 3
 - **sprite:04_Controls_And_HUD_Buttons/gameplay_controls**: 107
 - **sprite:04_Controls_And_HUD_Buttons/menu_ui_buttons**: 221
-- **sprite:04_Controls_And_HUD_Buttons/misc_ui_textures**: 339
+- **sprite:04_Controls_And_HUD_Buttons/other_sprites**: 341
 - **sprite:05_Scope_And_Binoculars_System**: 20
 - **terrain_layers**: 23
 - **terrains**: 9
-- **tex:01_Map_Terrain_And_Ground**: 32
+- **tex:01_Map_Terrain_And_Ground**: 28
 - **tex:02_Trees_Rocks_And_Mountains/distant_mountains**: 12
+- **tex:02_Trees_Rocks_And_Mountains/other_env**: 13
 - **tex:02_Trees_Rocks_And_Mountains/rocks**: 28
 - **tex:02_Trees_Rocks_And_Mountains/trees**: 37
-- **tex:03_Skyboxes_And_Weather**: 18
-- **tex:04_Controls_And_HUD_Buttons/misc_ui_textures**: 1066
-- **tex:05_Scope_And_Binoculars_System**: 32
+- **tex:03_Skyboxes_And_Weather**: 14
+- **tex:04_Controls_And_HUD_Buttons/misc_ui_textures**: 38
+- **tex:05_Scope_And_Binoculars_System**: 42
 
 ## Folder Structure
-- `01_Map_Terrain_And_Ground/` (157 files)
-- `02_Trees_Rocks_And_Mountains/` (378 files)
-- `03_Skyboxes_And_Weather/` (152 files)
-- `04_Controls_And_HUD_Buttons/` (2143 files)
-- `05_Scope_And_Binoculars_System/` (175 files)
-- `08_Bonus_Buildings_Farm_Vehicles/` (167 files)
+- `01_Map_Terrain_And_Ground/` (151 files)
+- `02_Trees_Rocks_And_Mountains/` (395 files)
+- `03_Skyboxes_And_Weather/` (148 files)
+- `04_Controls_And_HUD_Buttons/` (727 files)
+- `05_Scope_And_Binoculars_System/` (185 files)
+- `06_Bonus_Weapons_3D/` (153 files)
+- `08_Bonus_Buildings_Farm_Vehicles/` (401 files)
+- `09_Bonus_Misc_Scene_Assets/` (3 files)
 - `_PREVIEWS/` (6 files)
