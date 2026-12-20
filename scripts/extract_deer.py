@@ -298,7 +298,8 @@ def decode_cubemap_faces(obj, env):
     for fi in range(img_count):
         f_bytes = raw[fi * face_stride : (fi + 1) * face_stride]
         try:
-            im = Texture2DConverter.parse_image_data(f_bytes, w, h, fmt, ver, plat, pblob, True)
+            # Cubemap faces in Unity GPU layout are stored top-down (flip=False -> sky at py=0, ground at py=h-1)
+            im = Texture2DConverter.parse_image_data(f_bytes, w, h, fmt, ver, plat, pblob, False)
             faces.append(im.convert('RGBA'))
         except Exception as e:
             print(f'[cubemap] Face {fi} decode err for {d.m_Name} (fmt={fmt}): {e}', flush=True)
@@ -381,25 +382,27 @@ def classify_bundle_or_name(source_tag: str, name: str, cls_name: str):
     if any(k in nl for k in ('beech', 'pine', 'spruce', 'oak', 'sycamore', 'juniper', 'cactus', 'deserttree', 'acacia', 'tree01', 'treewall', 'treeshadow')):
         return '02_Trees_Rocks_And_Mountains/trees'
 
-    # Grass / ground / terrain
-    if any(k in nl for k in ('terrain', 'grass', 'soil', 'mud', 'snow_1', 'alaskasnow', 'desertrock', 'rockcliff', 'landscapestamp', 'tidal_pools', 'sand', 'ground_')):
+    # Grass / ground / terrain (avoid matching 'sandal', 'weapon', etc.)
+    if any(k in nl for k in ('terrain', 'grass', 'soil', 'mud', 'snow_1', 'alaskasnow', 'desertrock', 'rockcliff', 'landscapestamp', 'tidal_pools', 'ground_', 'desertsand')) or nl == 'sand':
         return '01_Map_Terrain_And_Ground'
 
-    # Weather & sky
-    if any(k in nl for k in ('sky', 'cubemap', 'equirect', 'sunset', 'overcast', 'cloud', 'haze', 'rain', 'snow', 'fog', 'wind', 'ambience', 'ambince', 'ambient', 'cedar_bridge', 'rocky_ridge')):
+    # Weather & sky (avoid matching 'ambient_occlusion')
+    if any(k in nl for k in ('sky', 'cubemap', 'equirect', 'sunset', 'overcast', 'cloud', 'haze', 'rain', 'snow', 'fog', 'wind', 'ambience', 'ambince', 'ambient audio', 'cedar_bridge', 'rocky_ridge')):
         return '03_Skyboxes_And_Weather'
 
-    # Controls & HUD Buttons
+    # Controls & HUD Buttons (Sprites & UI audio only!)
     if cls_name == 'Sprite' and ('sharedassets1' in st or 'sharedassets2' in st or 'sharedassets6' in st or any(k in nl for k in ('atlas_', 'joystick', 'button', 'btn_', 'compass', 'circleoutline', 'icon_'))):
         if 'sharedassets2' in st or any(k in nl for k in ('atlas_', 'joystick', 'compass', 'buttonround5', 'btn_close')):
             return '04_Controls_And_HUD_Buttons/gameplay_controls'
         return '04_Controls_And_HUD_Buttons/menu_ui_buttons'
+    if cls_name == 'Sprite':
+        return '04_Controls_And_HUD_Buttons/other_sprites'
 
     if 'environment' in st:
         return '02_Trees_Rocks_And_Mountains/other_env'
     if 'weaponmods' in st:
         return '05_Scope_And_Binoculars_System'
-    if 'weapons' in st:
+    if 'weapons' in st or any(k in nl for k in ('cv47', 'mk18', 'scar20', 'remington', 'ssg69', 'marlin', 'mossberg', 'deserteagle', 'smg5', 'huntingbow', 'wpnt_', 'sniper02', 'shotgun')):
         return '06_Bonus_Weapons_3D'
     if 'animals' in st or 'miscart' in st:
         return '07_Bonus_Animals_3D'
@@ -411,7 +414,9 @@ def classify_bundle_or_name(source_tag: str, name: str, cls_name: str):
         if any(k in nl for k in ('footstep', 'ui', 'click', 'error', 'success', 'beep', 'coin', 'swoosh')):
             return '04_Controls_And_HUD_Buttons/ui_audio'
         return '08_Bonus_Buildings_Farm_Vehicles/audio'
-    return '04_Controls_And_HUD_Buttons/misc_ui_textures'
+    if any(k in nl for k in ('joystick', 'button', 'btn_', 'atlas_', 'hud', 'ui_')):
+        return '04_Controls_And_HUD_Buttons/misc_ui_textures'
+    return '09_Bonus_Misc_Scene_Assets'
 
 
 # ---------------------------------------------------------------------------
@@ -538,17 +543,28 @@ def main():
     sky_cam_faces = {}  # for Haze_DiffuseLowSunGreen_Cam_0..5
     preview_buckets = defaultdict(list)
 
+    exported_sky_names = set()
+
+    def get_src_tag(obj):
+        af = obj.assets_file
+        p = getattr(af, 'parent', None)
+        pn = getattr(p, 'name', '') if p else ''
+        an = getattr(af, 'name', '') or ''
+        return f'{pn} {an}'.strip()
+
     all_objs = list(env.objects)
     print(f'[UnityPy] Total objects discovered: {len(all_objs)}', flush=True)
 
     for obj in all_objs:
         tname = obj.type.name
-        src_tag = getattr(obj.assets_file, 'name', '') or ''
+        src_tag = get_src_tag(obj)
 
         if tname == 'Cubemap':
             try:
                 d = obj.read()
                 nm = safe_name(d.m_Name or f'cubemap_{obj.path_id}')
+                if nm in exported_sky_names:
+                    continue
                 faces = decode_cubemap_faces(obj, env)
                 if faces:
                     sky_dir = os.path.join(args.out, '03_Skyboxes_And_Weather', 'skyboxes_panorama_godot')
@@ -561,6 +577,7 @@ def main():
                     if pano is not None:
                         pp = os.path.join(sky_dir, f'{nm}_panorama.png')
                         save_png(pano, pp)
+                        exported_sky_names.add(nm)
                         preview_buckets['skyboxes'].append(pp)
                         counts['skyboxes'] += 1
             except Exception as e:
@@ -738,7 +755,7 @@ def main():
     for obj in all_objs:
         if obj.type.name != 'Texture2D':
             continue
-        src_tag = getattr(obj.assets_file, 'name', '') or ''
+        src_tag = get_src_tag(obj)
         try:
             d = obj.read()
             nm = safe_name(d.m_Name or f'tex_{obj.path_id}')
@@ -843,7 +860,7 @@ def main():
     seen_meshes = set()
     for obj in all_objs:
         if obj.type.name == 'AssetBundle':
-            src_tag = getattr(obj.assets_file, 'name', '') or ''
+            src_tag = get_src_tag(obj)
             try:
                 abd = obj.read()
                 cont = getattr(abd, 'm_Container', []) or []
@@ -1001,7 +1018,7 @@ def main():
     for obj in all_objs:
         if obj.type.name != 'Mesh' or obj_key(obj) in seen_meshes:
             continue
-        src_tag = getattr(obj.assets_file, 'name', '') or ''
+        src_tag = get_src_tag(obj)
         try:
             md = obj.read()
             nm = safe_name(md.m_Name or f'mesh_{obj.path_id}')
